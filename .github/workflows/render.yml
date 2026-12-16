@@ -1,0 +1,66 @@
+name: Render Klip Paralel
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "URL video YouTube sumber"
+        required: true
+      pilihan:
+        description: "File pilihan JSON di repo (mis. pilihan.json)"
+        required: false
+        default: "pilihan.json"
+      jumlah_mesin:
+        description: "Jumlah mesin paralel (maks 10)"
+        required: false
+        default: "10"
+jobs:
+  siapkan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.buat.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: buat
+        run: |
+          python3 - <<'PY'
+          import json, os
+          clips = json.load(open("${{ inputs.pilihan }}"))
+          n = min(int("${{ inputs.jumlah_mesin }}"), 10, len(clips))
+          chunks = [[] for _ in range(n)]
+          for i, c in enumerate(clips):
+              chunks[i % n].append(c)
+          matrix = {"include": [{"mesin": i + 1, "klip": json.dumps(ch)} for i, ch in enumerate(chunks) if ch]}
+          open(os.environ["GITHUB_OUTPUT"], "a").write("matrix=" + json.dumps(matrix) + "\n")
+          print(matrix)
+          PY
+  render:
+    needs: siapkan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: ${{ fromJSON(needs.siapkan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: codevibe30-hub/Clipmuse
+          path: clipmuse
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pasang dependensi
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu
+          pip install -q -r clipmuse/requirements.txt "av==12.3.0" Pillow
+      - name: Render chunk mesin ${{ matrix.mesin }}
+        env:
+          KLIP: ${{ matrix.klip }}
+        run: |
+          echo "$KLIP" > pilihan-chunk.json
+          cd clipmuse
+          python clipper.py "${{ inputs.url }}" --dari-json ../pilihan-chunk.json --mode podcast --hasil ../hasil
+      - uses: actions/upload-artifact@v4
+        with:
+          name: klip-mesin-${{ matrix.mesin }}
+          path: hasil/*.mp4
+          retention-days: 3
